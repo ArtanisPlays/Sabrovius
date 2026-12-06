@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sabrovius"
+version = "0.1.0"
+description = "Pure-JAX 2D tactical 5v5 shooter environment and TPU-ready MARL self-play framework (1v1 -> 2v2 -> 5v5)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "jax>=0.4.35",
+    "flax>=0.10.0",
+    "optax>=0.2.3",
+    "numpy>=1.26.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+tpu = [
+    "jax[tpu]>=0.4.35",
+]
+
+[tool.setuptools.packages.find]
+include = ["sabrovius*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
