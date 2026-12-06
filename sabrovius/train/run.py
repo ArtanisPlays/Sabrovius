@@ -37,7 +37,7 @@ PRESETS = {
     "2v2": dict(
         stage="2v2",
         total_timesteps=40_000_000,
-        num_envs=512,
+        num_envs=1024,
         num_steps=64,
         updates_per_chunk=20,
         hidden_dim=192,
@@ -50,7 +50,7 @@ PRESETS = {
     "5v5": dict(
         stage="5v5",
         total_timesteps=100_000_000,
-        num_envs=512,
+        num_envs=1024,
         num_steps=64,
         updates_per_chunk=20,
         hidden_dim=192,

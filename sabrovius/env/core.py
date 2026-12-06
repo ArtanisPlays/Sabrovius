@@ -115,9 +115,11 @@ class EnvConfig(NamedTuple):
     death_penalty: float = -0.20
     plant_reward: float = 0.45
     plant_team_reward: float = 0.15
+    plant_progress_reward: float = 0.25   # Bounded high-water-mark shaping (0% -> 100%)
     defuse_reward: float = 0.50
-    enemy_sight_bonus: float = 0.002  # Small curriculum nudge to face opponents
-    step_penalty: float = -0.001      # Discourages camping/stalling
+    defuse_progress_reward: float = 0.30  # Bounded high-water-mark shaping (0% -> 100%)
+    enemy_sight_bonus: float = 0.002      # Small curriculum nudge to face opponents
+    step_penalty: float = -0.001          # Discourages camping/stalling
 
 
 class EnvState(NamedTuple):
@@ -141,6 +143,8 @@ class EnvState(NamedTuple):
     spike_pos: jnp.ndarray           # (2,) float32
     spike_carrier: jnp.ndarray       # () int32 (-1 if none)
     spike_timer: jnp.ndarray         # () int32
+    max_plant_prog: jnp.ndarray      # () int32 high-water mark (prevents tap-farming)
+    max_defuse_prog: jnp.ndarray     # () int32 high-water mark (prevents tap-farming)
 
     # Last-tick combat / sound events (also used for replay visualization)
     shot_fired: jnp.ndarray          # (N,) bool
@@ -284,6 +288,8 @@ class SabroviusEnv:
             spike_pos=spike_pos.astype(jnp.float32),
             spike_carrier=carrier,
             spike_timer=jnp.int32(0),
+            max_plant_prog=jnp.int32(0),
+            max_defuse_prog=jnp.int32(0),
             shot_fired=jnp.zeros((n,), dtype=jnp.bool_),
             shot_end=pos.astype(jnp.float32),
             shot_hit=jnp.zeros((n,), dtype=jnp.bool_),
@@ -699,6 +705,15 @@ class SabroviusEnv:
         plant_prog = jnp.where(can_plant & alive_new, state.plant_progress + 1, jnp.int32(0))
         defuse_prog = jnp.where(can_defuse & alive_new, state.defuse_progress + 1, jnp.int32(0))
 
+        # High-water-mark progress delta (strictly bounded per round, impossible to tap-farm)
+        cur_max_plant = jnp.max(plant_prog)
+        plant_prog_gain = jnp.maximum(cur_max_plant - state.max_plant_prog, jnp.int32(0))
+        max_plant_prog_new = jnp.maximum(state.max_plant_prog, cur_max_plant)
+
+        cur_max_defuse = jnp.max(defuse_prog)
+        defuse_prog_gain = jnp.maximum(cur_max_defuse - state.max_defuse_prog, jnp.int32(0))
+        max_defuse_prog_new = jnp.maximum(state.max_defuse_prog, cur_max_defuse)
+
         spike_state = state.spike_state
         spike_pos = state.spike_pos
         spike_carrier = state.spike_carrier
@@ -826,6 +841,8 @@ class SabroviusEnv:
             spike_pos=spike_pos,
             spike_carrier=spike_carrier,
             spike_timer=spike_timer,
+            max_plant_prog=max_plant_prog_new,
+            max_defuse_prog=max_defuse_prog_new,
             shot_fired=can_shoot,
             shot_end=shot_end,
             shot_hit=hit_valid,
@@ -856,6 +873,16 @@ class SabroviusEnv:
 
         # Objective rewards
         if cfg.mode == "spike":
+            # Non-exploitable high-water-mark progress shaping for planter / defuser
+            plant_step_bonus = cfg.plant_progress_reward * (
+                plant_prog_gain.astype(jnp.float32) / float(max(cfg.plant_ticks, 1))
+            )
+            defuse_step_bonus = cfg.defuse_progress_reward * (
+                defuse_prog_gain.astype(jnp.float32) / float(max(cfg.defuse_ticks, 1))
+            )
+            rewards = rewards + jnp.where(can_plant & alive_new, plant_step_bonus, 0.0)
+            rewards = rewards + jnp.where(can_defuse & alive_new, defuse_step_bonus, 0.0)
+
             rewards = rewards + jnp.where(planter_mask, cfg.plant_reward, 0.0)
             atk_other_plant = planted_now & (state.team == TEAM_ATK) & (~planter_mask)
             rewards = rewards + jnp.where(atk_other_plant, cfg.plant_team_reward, 0.0)
@@ -920,8 +947,8 @@ def make_env(stage: str = "1v1", **overrides: Any) -> SabroviusEnv:
             spike_fuse_ticks=160,
             plant_ticks=25,
             defuse_ticks=35,
-            step_penalty=-0.0005,
-            enemy_sight_bonus=0.001,
+            step_penalty=-0.0004,
+            enemy_sight_bonus=0.0005,
         ),
         "5v5": dict(
             team_size=5,

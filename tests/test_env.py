@@ -187,8 +187,18 @@ def test_spike_plant_and_defuse_cycle():
         ],
         dtype=jnp.int32,
     )
-    for t in range(3):
-        _, state, rew, done, info = env.step_env(jax.random.PRNGKey(20 + t), state, plant_actions)
+    # Plant for 1 tick -> cancel -> plant again should NOT double-count progress reward!
+    _, state_p1, rew_p1, _, _ = env.step_env(jax.random.PRNGKey(18), state, plant_actions)
+    idle_actions = jnp.array([[1, 1, 2, 0, 0]] * 4, dtype=jnp.int32)
+    _, state_cancel, _, _, _ = env.step_env(jax.random.PRNGKey(19), state_p1, idle_actions)
+    _, state_retry, rew_retry, _, _ = env.step_env(jax.random.PRNGKey(20), state_cancel, plant_actions)
+    assert float(rew_p1[0]) > 0.05          # First tick of progress earned shaping bonus
+    assert float(rew_retry[0]) < 0.01       # Re-doing tick 1 earns NO duplicate shaping bonus
+
+    # Complete remaining 2 ticks of plant
+    state = state_retry
+    for t in range(2):
+        _, state, rew, done, info = env.step_env(jax.random.PRNGKey(21 + t), state, plant_actions)
     assert int(state.spike_state) == SPIKE_PLANTED
     assert float(info["spike_planted"]) == 1.0
     assert not bool(done)
